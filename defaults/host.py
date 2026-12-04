@@ -269,10 +269,15 @@ def listening_pids(port):
 # ── the private Discord window ──────────────────────────────────────────────
 # Vesktop is launched with --start-minimized (vesktop_win._command), which in
 # Electron means the window is constructed with show:false and never shown: it
-# is HIDDEN, not minimized. The native window exists all the same, so Discord's
-# login CAPTCHA can be solved in the real window — with real mouse, touch and
-# keyboard input — instead of through the screenshot mirror that Game Mode on
-# Linux forces us to use. Nothing here is reachable on Linux.
+# is HIDDEN, not minimized. Showing it lets Discord's login CAPTCHA be solved
+# with real mouse, touch and keyboard input instead of through the screenshot
+# mirror that Game Mode on Linux forces us to use.
+#
+# These helpers only POSITION and RAISE that window; Electron must have shown
+# it first (see Plugin.discord_window). ShowWindow on its own is not enough and
+# was measured doing the wrong thing: the HWND becomes visible while Chromium
+# still treats the page as hidden, so the renderer composites nothing and the
+# window paints solid black. Nothing here is reachable on Linux.
 _GW_OWNER = 4
 _SW_HIDE = 0
 _SW_RESTORE = 9

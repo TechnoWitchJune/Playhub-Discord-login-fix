@@ -2752,6 +2752,23 @@ class Plugin:
             logger.warning(f"[captcha] click failed: {e!r}")
             return False
 
+    # Electron has to do the showing itself. The window is built with
+    # show:false (--start-minimized), and making the HWND visible with Win32
+    # ShowWindow leaves Chromium still believing the page is hidden: the
+    # renderer never composites, so the window appears and paints solid BLACK.
+    # Vesktop's preload exposes the IPC that calls mainWin.show() in the main
+    # process, which marks the page visible and starts painting for real.
+    # contextBridge.exposeInMainWorld puts it on the page's own window object,
+    # so Runtime.evaluate reaches it.
+    _SHOW_WINDOW_JS = """(() => {
+      try {
+        if (!window.VesktopNative || !VesktopNative.win
+            || typeof VesktopNative.win.focus !== "function") return "unavailable";
+        VesktopNative.win.focus();
+        return "shown";
+      } catch (e) { return "error:" + e.message; }
+    })()"""
+
     @classmethod
     async def discord_window(cls, visible: bool):
         """Show or hide the private client's own window (Windows only).
@@ -2766,7 +2783,20 @@ class Plugin:
             return False
         import vesktop_win
         try:
-            return (vesktop_win.reveal if visible else vesktop_win.conceal)()
+            if not visible:
+                return vesktop_win.conceal()
+            tab = getattr(cls, "discord_tab", None)
+            if tab is None:
+                return False
+            await tab.ensure_open()
+            res = await tab.evaluate(cls._SHOW_WINDOW_JS, wait=True)
+            shown = (((res or {}).get("result") or {}).get("result") or {}).get("value")
+            if shown != "shown":
+                logger.warning(f"[captcha] the private client would not show its window: {shown!r}")
+                return False
+            # Electron's show() does not win z-order against a fullscreen Big
+            # Picture, so raise and centre it afterwards.
+            return vesktop_win.reveal()
         except Exception as e:
             logger.warning(f"[captcha] window({visible}) failed: {e!r}")
             return False

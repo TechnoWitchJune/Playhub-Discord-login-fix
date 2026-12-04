@@ -222,6 +222,35 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await plugin.captcha_frame())
         wait.assert_awaited_once_with('fixture-awaitable', 12)
 
+    async def test_window_is_only_raised_once_electron_has_shown_it(self):
+        # Win32 can make the HWND visible while Chromium still treats the page
+        # as hidden: the window appears and paints solid BLACK, which is worse
+        # than refusing. Only Vesktop's own show IPC starts the renderer, so
+        # without it there is nothing worth raising and the panel must say so.
+        window = types.SimpleNamespace(reveal=Mock(return_value=True), conceal=Mock(return_value=True))
+        plugin = self.methods({'discord_window'},
+                              {'host': types.SimpleNamespace(WINDOWS=True), 'logger': Mock()})
+        plugin._SHOW_WINDOW_JS = 'fixture-js'
+        evaluate = AsyncMock(return_value={'result': {'result': {'value': 'unavailable'}}})
+        plugin.discord_tab = types.SimpleNamespace(ensure_open=AsyncMock(), evaluate=evaluate)
+        with patch.dict(sys.modules, {'vesktop_win': window}):
+            self.assertFalse(await plugin.discord_window(True))
+            window.reveal.assert_not_called()
+
+            evaluate.return_value = {'result': {'result': {'value': 'shown'}}}
+            self.assertTrue(await plugin.discord_window(True))
+            window.reveal.assert_called_once()
+
+            # Hiding never needs the page, so it works even when it is gone.
+            plugin.discord_tab = None
+            self.assertTrue(await plugin.discord_window(False))
+            window.conceal.assert_called_once()
+
+    async def test_window_request_is_inert_off_windows(self):
+        plugin = self.methods({'discord_window'},
+                              {'host': types.SimpleNamespace(WINDOWS=False), 'logger': Mock()})
+        self.assertFalse(await plugin.discord_window(True))
+
     async def test_runtime_state_broadcast_failure_does_not_abort_stop(self):
         runtime = module.DiscordRuntime()
         emit = AsyncMock(side_effect=RuntimeError('fixture'))

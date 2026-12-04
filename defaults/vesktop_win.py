@@ -375,12 +375,19 @@ def _main_window():
 
 
 def reveal():
-    """Show the private Discord window, centred and above Big Picture."""
+    """Raise the private Discord window, centred and above Big Picture.
+
+    Electron must already have shown it (main.py asks the page for Vesktop's
+    own show IPC first). Win32 alone cannot: it would make the HWND visible
+    while Chromium still treats the page as hidden, and the window would paint
+    black. This only fixes position and z-order, which Electron's show() does
+    not win against a fullscreen Big Picture.
+    """
     handle = _main_window()
     if handle is None:
         logger.warning("[win-vesktop] no verified private client window to show")
         return False
-    logger.info("[win-vesktop] showing the private client window for the CAPTCHA")
+    logger.info("[win-vesktop] raising the private client window for the CAPTCHA")
     return host.present_window(handle)
 
 
