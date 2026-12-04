@@ -11,9 +11,12 @@ name in Decky is **Discord**.
 
 Open **Discord** from Decky's Quick Access Menu. Scan the QR code with your
 Discord phone app and confirm the sign-in there. The private session is saved
-for the current Steam account. A CAPTCHA, when required by Discord, can be
-opened from the panel. The plugin never imports the official desktop client's
-profile or asks you to paste a token.
+for the current Steam account. When Discord requires a CAPTCHA, the panel can
+bring its own Discord window up over Big Picture so you can solve the check
+with the mouse or touchscreen; the window hides itself again once you are
+signed in. Solving it inside the panel is still offered as a fallback. The
+plugin never imports the official desktop client's profile or asks you to
+paste a token.
 
 The panel provides:
 

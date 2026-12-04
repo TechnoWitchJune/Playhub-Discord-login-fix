@@ -58,8 +58,6 @@ function CaptchaSolverModal({ closeModal }: { closeModal?: () => void }) {
     let alive = true;
     let timer: any = null;
 
-    call("captcha_session", true).catch(() => {});
-
     const poll = async () => {
       if (!alive) return;
       try {
@@ -84,7 +82,13 @@ function CaptchaSolverModal({ closeModal }: { closeModal?: () => void }) {
       if (!alive) return;
       timer = setTimeout(poll, Date.now() < burstUntil.current ? FRAME_MS_BURST : FRAME_MS);
     };
-    poll();
+
+    // Awaited: the session pins the page's viewport so the challenge fits, and
+    // a frame captured before that lands would carry the old geometry.
+    (async () => {
+      await call("captcha_session", true).catch(() => {});
+      if (alive) poll();
+    })();
 
     return () => {
       alive = false;
@@ -209,7 +213,9 @@ function CaptchaSolverModal({ closeModal }: { closeModal?: () => void }) {
           {t("captcha_hint")}
         </div>
 
-        <div style={{ position: "relative", lineHeight: 0, maxWidth: "92vw" }}>
+        {/* flexShrink: the column would otherwise squeeze this box below the
+            image, which then overflows it and drifts from the pointer overlay. */}
+        <div style={{ position: "relative", lineHeight: 0, maxWidth: "92vw", flexShrink: 0 }}>
           {frame && (
             <img
               ref={imgRef}

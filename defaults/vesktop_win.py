@@ -348,6 +348,50 @@ def owns_cdp():
         return False
 
 
+# ── showing the window for Discord's login CAPTCHA ──────────────────────────
+# The window is launched hidden (see _command) because the panel is the whole
+# interface. Discord's login CAPTCHA is the one thing the panel cannot stand in
+# for: hCaptcha wants a real, focused window. Showing ours is only acceptable
+# because it is provably ours — never a Vesktop the user runs themselves.
+def _verified_pid():
+    """Main-process PID of our private client, or None if it is not proven.
+
+    Same proof owns_cdp() requires, so a window is only ever touched when it
+    belongs to the client this plugin started for this Steam account.
+    """
+    if not owns_cdp():
+        return None
+    try:
+        return json.loads(_state_file().read_text(encoding="utf-8"))["owner"]["pid"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _main_window():
+    pid = _verified_pid()
+    if pid is None:
+        return None
+    return next(iter(host.window_handles(pid)), None)
+
+
+def reveal():
+    """Show the private Discord window, centred and above Big Picture."""
+    handle = _main_window()
+    if handle is None:
+        logger.warning("[win-vesktop] no verified private client window to show")
+        return False
+    logger.info("[win-vesktop] showing the private client window for the CAPTCHA")
+    return host.present_window(handle)
+
+
+def conceal():
+    """Hide it again, as the launch flags left it."""
+    handle = _main_window()
+    if handle is None:
+        return False
+    return host.conceal_window(handle)
+
+
 async def stop(tag):
     """Stop every process of our copy. True once none is left."""
     loop = get_running_loop()

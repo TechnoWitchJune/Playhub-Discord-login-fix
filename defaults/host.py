@@ -264,3 +264,124 @@ def listening_pids(port):
         return {int(row.pid) for row in rows if socket.ntohs(row.local_port & 0xffff) == port
                 and socket.ntohl(row.local_addr) in (0, 0x7f000001)}
     return set()
+
+
+# ── the private Discord window ──────────────────────────────────────────────
+# Vesktop is launched with --start-minimized (vesktop_win._command), which in
+# Electron means the window is constructed with show:false and never shown: it
+# is HIDDEN, not minimized. The native window exists all the same, so Discord's
+# login CAPTCHA can be solved in the real window — with real mouse, touch and
+# keyboard input — instead of through the screenshot mirror that Game Mode on
+# Linux forces us to use. Nothing here is reachable on Linux.
+_GW_OWNER = 4
+_SW_HIDE = 0
+_SW_RESTORE = 9
+_HWND_TOPMOST = -1
+_HWND_NOTOPMOST = -2
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_SHOWWINDOW = 0x0040
+_SM_CXSCREEN = 0
+_SM_CYSCREEN = 1
+
+# Chromium gives every top-level window of its own this class name, Electron's
+# main window included. The size floor then separates that window from
+# Vesktop's splash and from Chromium's message-only helpers: Vesktop sets a
+# 940x500 minimum on the real one (MIN_WIDTH/MIN_HEIGHT in its constants.ts).
+_WINDOW_CLASS = "Chrome_WidgetWin_"
+_MIN_WINDOW = (500, 300)
+
+
+def _user32():
+    """user32 with the argtypes these helpers need. HWND is a pointer, so an
+    undeclared handle argument would be truncated on 64-bit Windows."""
+    import ctypes
+    from ctypes import wintypes
+    api = ctypes.WinDLL("user32", use_last_error=True)
+    api.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+    api.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    api.GetSystemMetrics.argtypes = [ctypes.c_int]
+    api.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    api.GetWindow.restype = wintypes.HWND
+    api.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    api.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    api.SetForegroundWindow.argtypes = [wintypes.HWND]
+    api.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+    api.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    return api
+
+
+def window_handles(pid):
+    """Top-level Chromium windows belonging to `pid`, largest first.
+
+    Owned windows (menus, tooltips), foreign window classes and anything under
+    _MIN_WINDOW are skipped, so a caller that takes the first handle gets the
+    main window rather than a splash or a helper.
+    """
+    if not WINDOWS:
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    api = _user32()
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        owner = wintypes.DWORD()
+        api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid or api.GetWindow(hwnd, _GW_OWNER):
+            return True
+        name = ctypes.create_unicode_buffer(64)
+        api.GetClassNameW(hwnd, name, len(name))
+        if not name.value.startswith(_WINDOW_CLASS):
+            return True
+        rect = wintypes.RECT()
+        if not api.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return True
+        width, height = rect.right - rect.left, rect.bottom - rect.top
+        if width < _MIN_WINDOW[0] or height < _MIN_WINDOW[1]:
+            return True
+        found.append((width * height, int(hwnd)))
+        return True
+
+    # A partial enumeration is still usable, so the return value is not checked.
+    api.EnumWindows(visit, 0)
+    return [handle for _, handle in sorted(found, reverse=True)]
+
+
+def present_window(handle):
+    """Show `handle` centred and above Big Picture, and ask for focus.
+
+    Topmost is the part that has to work: Windows may refuse foreground
+    activation to a background process like this plugin, but a topmost window
+    is visible over fullscreen Big Picture and takes focus once it is clicked.
+    """
+    if not WINDOWS:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    api = _user32()
+    rect = wintypes.RECT()
+    x = y = 0
+    flags = _SWP_SHOWWINDOW | _SWP_NOSIZE
+    if api.GetWindowRect(handle, ctypes.byref(rect)):
+        x = max(0, (api.GetSystemMetrics(_SM_CXSCREEN) - (rect.right - rect.left)) // 2)
+        y = max(0, (api.GetSystemMetrics(_SM_CYSCREEN) - (rect.bottom - rect.top)) // 2)
+    else:
+        flags |= _SWP_NOMOVE
+    api.ShowWindow(handle, _SW_RESTORE)
+    api.SetWindowPos(handle, _HWND_TOPMOST, x, y, 0, 0, flags)
+    api.SetForegroundWindow(handle)
+    return True
+
+
+def conceal_window(handle):
+    """Put `handle` back as launch left it: hidden, and no longer topmost."""
+    if not WINDOWS:
+        return False
+    api = _user32()
+    api.SetWindowPos(handle, _HWND_NOTOPMOST, 0, 0, 0, 0, _SWP_NOMOVE | _SWP_NOSIZE)
+    api.ShowWindow(handle, _SW_HIDE)
+    return True

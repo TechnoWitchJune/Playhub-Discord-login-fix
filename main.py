@@ -2580,7 +2580,10 @@ class Plugin:
     # pas (ou l'inverse). Plancher de hauteur BAS (la case « je ne suis pas un
     # robot » fait ~302×76) et test de visibilité (l'iframe du défi en grille
     # existe en visibility:hidden avant d'être ouverte).
-    _CAPTCHA_RECT_JS = """(() => {
+    # Viewport AND challenge rectangle in one evaluate: the mirror polls about
+    # once a second, and every extra round-trip is one more command queued on
+    # the socket the voice RPCs share.
+    _CAPTCHA_PROBE_JS = """(() => {
       let best = null;
       for (const f of document.querySelectorAll("iframe")) {
         if (!/hcaptcha\\.com|recaptcha|arkoselabs\\.com|funcaptcha/i.test(f.src || "")) continue;
@@ -2592,8 +2595,19 @@ class Plugin:
         if (!best || r.width * r.height > best.w * best.h)
           best = { x: r.left, y: r.top, w: r.width, h: r.height };
       }
-      return JSON.stringify(best || null);
+      return JSON.stringify({ vw: innerWidth, vh: innerHeight,
+                              sx: scrollX, sy: scrollY, rect: best });
     })()"""
+
+    # hCaptcha's grid challenge is about 400x580 CSS pixels and opens centred.
+    # A window shorter than that — or a display scaled past 100% — pushed its
+    # Verify button outside the viewport, where nothing can be captured and
+    # nothing can be clicked: that is the "I can't see the whole CAPTCHA" half
+    # of #37's remaining breakage. Pinning the viewport for the session gives
+    # the challenge room and makes the mirror's geometry independent of
+    # whatever window size Vesktop restored.
+    _CAPTCHA_VIEWPORT = {"width": 1280, "height": 1024, "deviceScaleFactor": 1, "mobile": False}
+    _captcha_geometry = None
 
     @classmethod
     async def captcha_session(cls, on: bool):
@@ -2611,6 +2625,10 @@ class Plugin:
                 "method": "Emulation.setFocusEmulationEnabled",
                 "params": {"enabled": bool(on)},
             }, False)
+            await tab._send_devtools_cmd(
+                {"method": "Emulation.setDeviceMetricsOverride", "params": cls._CAPTCHA_VIEWPORT}
+                if on else
+                {"method": "Emulation.clearDeviceMetricsOverride", "params": {}}, False)
             return True
         except Exception as e:
             logger.warning(f"[captcha] session({on}) failed: {e!r}")
@@ -2630,30 +2648,28 @@ class Plugin:
     @classmethod
     async def _captcha_frame(cls, full: bool = False):
         """Une image du défi — ou de toute la page de login si `full` — avec le
-        rectangle de PAGE qu'elle couvre, pour que le frontend retraduise ses
-        clics en coordonnées de page."""
+        rectangle qu'elle couvre, pour que le frontend retraduise ses clics.
+
+        Two coordinate spaces meet here. `clip` is in DOCUMENT pixels, while
+        getBoundingClientRect(), Input.dispatchMouseEvent and the x/y handed to
+        the frontend are all VIEWPORT pixels; the scroll offset converts
+        between them. Mixing the two moved the image away from where the clicks
+        actually landed.
+        """
         from json import loads
         tab = getattr(cls, "discord_tab", None)
         if tab is None:
             return None
         try:
             await tab.ensure_open()
-            vw, vh = 1280, 720
-            try:
-                res = await tab.evaluate(
-                    "JSON.stringify([innerWidth, innerHeight])", wait=True)
-                val = (((res or {}).get("result") or {}).get("result") or {}).get("value")
-                if val:
-                    vw, vh = loads(val)
-            except Exception:
-                pass
-
-            rect = None
-            if not full:
-                res = await tab.evaluate(cls._CAPTCHA_RECT_JS, wait=True)
-                val = (((res or {}).get("result") or {}).get("result") or {}).get("value")
-                if val and val != "null":
-                    rect = loads(val)
+            vw, vh, sx, sy, rect = 1280, 720, 0, 0, None
+            res = await tab.evaluate(cls._CAPTCHA_PROBE_JS, wait=True)
+            val = (((res or {}).get("result") or {}).get("result") or {}).get("value")
+            if val:
+                probe = loads(val)
+                vw, vh = probe["vw"], probe["vh"]
+                sx, sy = probe["sx"], probe["sy"]
+                rect = None if full else probe["rect"]
 
             if rect:
                 # Marge : la case « je ne suis pas un robot » et le bouton de
@@ -2661,6 +2677,10 @@ class Plugin:
                 m = 12
                 x = max(0, rect["x"] - m)
                 y = max(0, rect["y"] - m)
+                # Clamped to the viewport on purpose: Input.dispatchMouseEvent
+                # hits nothing outside it, so mirroring more than this would
+                # show the user pixels they cannot click. _CAPTCHA_VIEWPORT is
+                # what keeps the challenge inside the clamp.
                 w = min(vw - x, rect["w"] + 2 * m)
                 h = min(vh - y, rect["h"] + 2 * m)
                 scale = 1.0
@@ -2671,12 +2691,20 @@ class Plugin:
                 x, y, w, h = 0, 0, vw, vh
                 scale = 0.75
 
+            geometry = (vw, vh, sx, sy, rect is not None, x, y, w, h)
+            if geometry != cls._captcha_geometry:
+                cls._captcha_geometry = geometry
+                logger.info(f"[captcha] viewport={vw}x{vh} scroll={sx},{sy} "
+                            f"challenge={rect is not None} clip={x},{y} {w}x{h}")
+
             shot = await tab._send_devtools_cmd({
                 "method": "Page.captureScreenshot",
                 "params": {
                     "format": "jpeg",
                     "quality": 70,
-                    "clip": {"x": x, "y": y, "width": w, "height": h, "scale": scale},
+                    # Document space: the scroll offset is what the viewport
+                    # rectangle above is missing.
+                    "clip": {"x": x + sx, "y": y + sy, "width": w, "height": h, "scale": scale},
                 },
             }, True)
             data = (((shot or {}).get("result") or {}).get("data"))
@@ -2684,7 +2712,8 @@ class Plugin:
                 return None
             return {
                 "img": "data:image/jpeg;base64," + data,
-                # Rectangle de PAGE couvert par l'image (coordonnées CSS).
+                # Viewport rectangle the image covers, in CSS pixels. The
+                # frontend sends clicks straight back in this space.
                 "x": x, "y": y, "w": w, "h": h,
                 "challenge": rect is not None,
             }
@@ -2721,6 +2750,25 @@ class Plugin:
             return True
         except Exception as e:
             logger.warning(f"[captcha] click failed: {e!r}")
+            return False
+
+    @classmethod
+    async def discord_window(cls, visible: bool):
+        """Show or hide the private client's own window (Windows only).
+
+        The mirror above exists because Linux Game Mode paints nothing but the
+        window Steam designates. Windows has no such rule, so the CAPTCHA can
+        be solved in the real window, which is what hCaptcha actually wants:
+        real focus, real input, nothing to re-project. The window goes back to
+        hidden on sign-in (_on_logged_in) or when the panel asks.
+        """
+        if not host.WINDOWS:
+            return False
+        import vesktop_win
+        try:
+            return (vesktop_win.reveal if visible else vesktop_win.conceal)()
+        except Exception as e:
+            logger.warning(f"[captcha] window({visible}) failed: {e!r}")
             return False
 
     # Réordonner/masquer des serveurs (issue #18) : préférences 100% LOCALES à
@@ -3124,6 +3172,9 @@ class Plugin:
         """Ré-assertions à chaque login du client Discord. Le plugin est la
         source de vérité : ni les réglages micro (#14) ni la qualité de partage
         (#33) ne doivent pouvoir « revenir » aux défauts après un redémarrage."""
+        # Sign-in succeeded, so a window shown for the CAPTCHA has done its job
+        # and must not stay over Big Picture. No-op when nothing was shown.
+        await cls.discord_window(False)
         await cls._apply_mic_prefs()
         await cls.apply_stream_prefs()
 

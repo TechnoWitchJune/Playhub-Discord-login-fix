@@ -15,7 +15,7 @@ function fixture(component, state, deferred = false) {
   const context = {exports: {}, Fragment: 'fragment', h: (type, props, ...children) => ({type, props: props || {}, children}),
     require: name => {
       if (name === '@decky/ui') return {DialogButton: 'button', Focusable: 'group'};
-      if (name === '@decky/api') return {call: async (...args) => { calls.push(args); await promise; if (state.fail) throw Error('fixture'); }};
+      if (name === '@decky/api') return {call: async (...args) => { calls.push(args); await promise; if (state.fail) throw Error('fixture'); return state.result; }};
       if (name === 'react') return {useState: initial => { const index = cursor++; if (!(index in values)) values[index] = initial;
         return [values[index], value => values[index] = value]; }, useRef: initial => { const index = cursor++;
           if (!(index in values)) values[index] = {current: initial}; return values[index]; }, useEffect: fn => effects.push(fn)};
@@ -68,8 +68,28 @@ test('sign-in loading, QR, scanned and CAPTCHA are separate states', () => {
   const image = 'data:image/png;base64,Zml4dHVyZQ==';
   assert.equal(f.nodes(f.render({qr_login: image})).find(n => n.type === 'img').props.src, image);
   assert.ok(!f.nodes(f.render({qr_login: image, qr_scanned: true})).some(n => n.type === 'img'));
-  const captcha = f.nodes(f.render({captcha_needed: true})).find(n => n.type === 'button');
-  captcha.props.onClick(); assert.deepEqual(f.calls, [['captcha']]);
+  const buttons = f.nodes(f.render({captcha_needed: true})).filter(n => n.type === 'button');
+  assert.deepEqual(buttons.map(n => n.children[0]), ['captcha_window_open', 'captcha_open']);
+  buttons[1].props.onClick(); assert.deepEqual(f.calls, [['captcha']]);
+});
+
+test('CAPTCHA banner shows the real Discord window and offers to hide it again', async () => {
+  const f = fixture('DiscordSignIn', {result: true});
+  const action = () => f.nodes(f.render({captcha_needed: true})).filter(n => n.type === 'button')[0];
+  await action().props.onClick();
+  assert.deepEqual(f.calls, [['discord_window', true]]);
+  assert.equal(action().children[0], 'captcha_window_hide');
+  await action().props.onClick();
+  assert.deepEqual(f.calls[1], ['discord_window', false]);
+  assert.equal(action().children[0], 'captcha_window_open');
+});
+
+test('CAPTCHA banner reports a window it could not show', async () => {
+  const f = fixture('DiscordSignIn', {result: false});
+  const banner = () => f.nodes(f.render({captcha_needed: true}));
+  await banner().filter(n => n.type === 'button')[0].props.onClick();
+  assert.ok(banner().some(n => n.props.role === 'alert'));
+  assert.equal(banner().filter(n => n.type === 'button')[0].children[0], 'captcha_window_open');
 });
 
 test('QR renderer rejects external URLs and oversized payloads', () => {

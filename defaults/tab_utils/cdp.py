@@ -1,6 +1,6 @@
 # Injector code from https://github.com/SteamDeckHomebrew/steamdeck-ui-inject. More info on how it works there.
 
-from asyncio import sleep, run
+from asyncio import Lock, sleep, run, wait_for
 from typing import List
 
 from aiohttp import ClientSession # type: ignore
@@ -12,6 +12,14 @@ BASE_ADDRESS = "http://127.0.0.1:8080"
 class Tab:
     cmd_id = 0
 
+    # A command waits for its reply by draining the socket until it sees its own
+    # id, discarding every other message on the way. One socket serves many
+    # callers (the audio keepalive every 4s, the panel's RPCs, the CAPTCHA
+    # mirror several times a second), so two commands in flight at once consume
+    # each other's replies: the mirror's screenshots went missing exactly this
+    # way, and the caller only saw a timeout. One command at a time per tab.
+    _CMD_TIMEOUT = 20
+
     def __init__(self, res) -> None:
         self.title = res["title"]
         self.id = res["id"]
@@ -20,7 +28,8 @@ class Tab:
 
         self.websocket = None
         self.client = None
-    
+        self._cmd_lock = Lock()
+
     async def ensure_open(self):
         if self.websocket.closed:
             await self.open_websocket()
@@ -41,19 +50,29 @@ class Tab:
         await self.close_websocket()
 
     async def _send_devtools_cmd(self, dc, receive=True):
-        if self.websocket:
+        if not self.websocket:
+            raise RuntimeError("Websocket not opened")
+
+        await wait_for(self._cmd_lock.acquire(), self._CMD_TIMEOUT)
+        try:
             self.cmd_id += 1
             dc["id"] = self.cmd_id
             await self.websocket.send_json(dc)
 
             if receive:
-                async for msg in self.listen_for_message():
-                    if "id" in msg and msg["id"] == dc["id"]:
-                        return msg
+                # Bounded: a reply that never arrives would otherwise hold the
+                # lock for good and take every other caller down with it.
+                return await wait_for(self._await_reply(dc["id"]), self._CMD_TIMEOUT)
 
             return None
+        finally:
+            self._cmd_lock.release()
 
-        raise RuntimeError("Websocket not opened")
+    async def _await_reply(self, cmd_id):
+        async for msg in self.listen_for_message():
+            if "id" in msg and msg["id"] == cmd_id:
+                return msg
+        return None
 
     async def close(self, manage_socket=True):
         try:

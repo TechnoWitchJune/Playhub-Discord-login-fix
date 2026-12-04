@@ -229,6 +229,48 @@ class WindowsHostTest(unittest.TestCase):
                 with patch.object(self.host, "listening_pids", return_value=listeners):
                     self.assertEqual(self.win.owns_cdp(), expected)
 
+    def _proven_client(self, pid=100):
+        (self.root / "current.json").write_text(json.dumps({"account": "fixture", "owner": {"pid": pid}}))
+        return (patch.object(self.win, "steam_account_id", return_value="fixture"),
+                patch.object(self.win.windows_identity, "matches", return_value=True))
+
+    def test_window_is_only_shown_for_the_proven_private_client(self):
+        account, identity = self._proven_client()
+        with account, identity, \
+                patch.object(self.host, "window_handles", return_value=[11, 22]) as handles, \
+                patch.object(self.host, "present_window", return_value=True) as present, \
+                patch.object(self.host, "conceal_window", return_value=True) as conceal:
+            # The CDP listener belongs to someone else, so this is not our
+            # client: a Vesktop the user runs must never have its window moved.
+            with patch.object(self.host, "listening_pids", return_value={200}):
+                self.assertFalse(self.win.reveal())
+                self.assertFalse(self.win.conceal())
+                handles.assert_not_called()
+                present.assert_not_called()
+                conceal.assert_not_called()
+            with patch.object(self.host, "listening_pids", return_value={100}):
+                self.assertTrue(self.win.reveal())
+                handles.assert_called_with(100)
+                # Largest window first: never the splash or a helper window.
+                present.assert_called_once_with(11)
+                self.assertTrue(self.win.conceal())
+                conceal.assert_called_once_with(11)
+
+    def test_client_without_a_window_reports_failure_instead_of_guessing(self):
+        account, identity = self._proven_client()
+        with account, identity, \
+                patch.object(self.host, "listening_pids", return_value={100}), \
+                patch.object(self.host, "window_handles", return_value=[]), \
+                patch.object(self.host, "present_window") as present:
+            self.assertFalse(self.win.reveal())
+            present.assert_not_called()
+
+    def test_window_helpers_are_inert_off_windows(self):
+        with patch.object(self.host, "WINDOWS", False):
+            self.assertEqual(self.host.window_handles(1), [])
+            self.assertFalse(self.host.present_window(1))
+            self.assertFalse(self.host.conceal_window(1))
+
     def test_foreign_cdp_does_not_launch_or_stop_any_process(self):
         with patch.object(self.win, "installed", return_value=True), patch.object(self.win, "is_running", return_value=False), patch.object(self.win, "_spawn") as spawn, patch.object(self.win, "stop", new_callable=AsyncMock) as stop:
             self.assertFalse(asyncio.run(self.win.launch(AsyncMock(return_value=True))))
