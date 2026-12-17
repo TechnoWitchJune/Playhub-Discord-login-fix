@@ -9,7 +9,7 @@ for the fork's features and verification status.
 
 1. Install [Playhub](https://github.com/LoZazaMastro/Playhub) and use Steam Big Picture.
 2. Install **Discord** from Playhub's catalog, or install
-   `Discord_Installer-1.0.2.zip` from [this fork's releases](https://github.com/LoZazaMastro/Playhub-Discord/releases)
+   `Discord_Installer-1.0.3.zip` from [this fork's releases](https://github.com/LoZazaMastro/Playhub-Discord/releases)
    through Playhub's plugin installer.
 3. Open **Discord** from the Quick Access Menu. On first start it verifies and
    unpacks the private Vesktop runtime already included in the ZIP, then shows

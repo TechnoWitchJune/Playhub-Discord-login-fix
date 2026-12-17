@@ -27,6 +27,16 @@ def build():
     if not (ROOT / "dist/index.js").is_file():
         raise ValueError("Compile the frontend before packaging")
     payload = ROOT / "runtime/Vesktop-1.6.8-playhub.1-win.zip"
+    if not payload.is_file():
+        # The private runtime is a release payload, not a Git blob, so a fresh
+        # clone has to derive it before the package can be built. See README.md.
+        raise SystemExit(
+            "Missing " + payload.relative_to(ROOT).as_posix() + "\n"
+            "The private runtime is not stored in Git. Download the pinned official archive\n"
+            "  https://github.com/Vencord/Vesktop/releases/download/v1.6.8/Vesktop-1.6.8-win.zip\n"
+            "then derive it before packaging:\n"
+            "  python -X utf8 -B scripts/derive-vesktop.py --base <Vesktop-1.6.8-win.zip>\n"
+            "See runtime/SOURCE.md for the derivation, patch and exact hashes.")
     if digest(payload) != "97829d8c2d317db0ba3ac965e721f24846b027fcdec1230e141a1c57a370707f":
         raise ValueError("Portable runtime checksum mismatch")
     vencord = json.loads((ROOT / "runtime/vencord/manifest.json").read_text(encoding="utf-8"))

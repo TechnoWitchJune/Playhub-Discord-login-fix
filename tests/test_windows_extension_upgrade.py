@@ -24,7 +24,9 @@ class ExtensionUpgradeTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name)
+        # Resolve the sandbox: the runtime refuses linked directories, and some
+        # hosts hand out a temporary path that is itself reached through a link.
+        self.base = Path(temporary.name).resolve()
         self.host = load('host')
         with patch.dict(sys.modules, {
             'host': self.host, 'windows_identity': load('windows_identity'),

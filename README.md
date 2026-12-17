@@ -40,22 +40,55 @@ account permissions.
 
 ## Build
 
-Use Node.js, pnpm and Python 3.11 or later as development tools:
+Development tools: Node.js 22 or later, pnpm 9 (CI pins 9.4.0) and Python 3.11
+or later. On Windows, run these from PowerShell in the repository root.
 
-```text
-pnpm install --frozen-lockfile
-node node_modules/typescript/bin/tsc --noEmit
-node node_modules/rollup/dist/bin/rollup -c
-node --test tests/*.cjs
-python -X utf8 -m unittest discover -s tests -p "test_windows_*.py"
-python scripts/package.py
-```
+1. Install the frontend and test dependencies:
+
+   ```text
+   pnpm install --frozen-lockfile
+   python -m pip install -r requirements-dev.txt
+   ```
+
+2. Derive the private runtime. `runtime/*.zip` is a release payload rather than
+   a Git blob, so a fresh clone has to build it from the pinned official archive
+   before the package can be assembled:
+
+   ```text
+   curl -L -o Vesktop-1.6.8-win.zip https://github.com/Vencord/Vesktop/releases/download/v1.6.8/Vesktop-1.6.8-win.zip
+   python -X utf8 -B scripts/derive-vesktop.py --base Vesktop-1.6.8-win.zip
+   ```
+
+   In PowerShell, `Invoke-WebRequest -Uri <url> -OutFile Vesktop-1.6.8-win.zip`
+   downloads the archive. The derivation verifies the official SHA-256 and
+   refuses any other archive; it starts no Electron process.
+
+3. Compile and run the build gate:
+
+   ```text
+   node node_modules/typescript/bin/tsc --noEmit
+   node node_modules/rollup/dist/bin/rollup -c
+   node --test tests/*.cjs
+   python -X utf8 -B -m unittest discover -s tests -p "test_windows_*.py"
+   python -X utf8 -B -m unittest discover -s tests -p "test_bridge_endpoint.py"
+   python -X utf8 -B scripts/check-secrets.py
+   node --experimental-vm-modules tests/test-arrpc-scan-guard.mjs
+   ```
+
+4. Assemble the installer package:
+
+   ```text
+   python -X utf8 -B scripts/package.py
+   ```
 
 The Python loopback integration tests use `aiohttp` and `aiohttp-cors`, which
 are supplied by Decky in production. Test dependencies are in
-`requirements-dev.txt`. No test starts Discord, Steam, a game or a voice call.
-The upstream Linux test fixtures require Linux; the Windows runtime tests and
-frontend tests are the supported Windows build gate.
+`requirements-dev.txt`; step 1 installs them, and without them the loopback
+tests report an import error instead of running. No test starts Discord, Steam,
+a game or a voice call. The upstream Linux test fixtures require Linux; the
+Windows runtime tests and frontend tests are the supported Windows build gate.
+Keep the clone outside a cloud-synced folder: the packager refuses reparse
+points, which OneDrive's on-demand placeholders present as linked paths.
 
 `runtime/Vesktop-1.6.8-playhub.1-win.zip` is a private x64 runtime derived from
 the pinned official Vesktop archive. It contains one arRPC process-scan error

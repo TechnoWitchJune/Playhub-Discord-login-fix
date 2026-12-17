@@ -42,6 +42,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9.4.0'
+      - run: pnpm install --frozen-lockfile
       - run: python -m pip install -r requirements-dev.txt
       - run: python -B -m unittest discover -s tests -p 'test_windows*.py'
       - run: python -B -m unittest discover -s tests -p test_bridge_endpoint.py
@@ -53,3 +57,7 @@ jobs:
           python -X utf8 -B scripts/derive-vesktop.py --base $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --experimental-vm-modules tests/test-arrpc-scan-guard.mjs
+      # Packages from the runtime derived above, so the documented Windows build
+      # is gated end to end rather than only up to the derivation.
+      - name: Build the installer package
+        run: python -X utf8 -B scripts/package.py

@@ -28,7 +28,9 @@ class WindowsHostTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        # Resolve the sandbox: the runtime refuses linked directories, and some
+        # hosts hand out a temporary path that is itself reached through a link.
+        self.root = Path(self.tmp.name).resolve()
         self.host = load("host")
         with patch.dict(sys.modules, {"host": self.host, "windows_identity": load("windows_identity"),
                                      "decky": types.SimpleNamespace(logger=logging.getLogger(__name__))}):
